@@ -202,6 +202,16 @@ const server = http.createServer(async (req, res) => {
     return res.end(HTML);
   }
   if (req.method === 'GET' && req.url === '/health') return json(res, { ok: true, model: MODEL, vision: VISION_MODEL, keyed: !!KEY });
+  if (req.method === 'GET' && req.url === '/api/models') {
+    if (!KEY) return json(res, { error: 'no key' });
+    try {
+      const r = await fetch('https://api.groq.com/openai/v1/models', { headers: { authorization: 'Bearer ' + KEY } });
+      const t = await r.text();
+      if (!r.ok) return json(res, { error: r.status, body: t.slice(0, 300) }, 502);
+      const ids = (JSON.parse(t).data || []).map((m) => m.id).sort();
+      return json(res, { count: ids.length, models: ids });
+    } catch (e) { return json(res, { error: String(e).slice(0, 200) }, 502); }
+  }
   if (req.method === 'GET' && req.url === '/api/gaps') return json(res, { count: GAPS.length, gaps: GAPS });
   if (req.method === 'POST' && req.url === '/api/gaps') {
     let raw = '';
@@ -296,7 +306,7 @@ const server = http.createServer(async (req, res) => {
       ? 'شفت الصورة. ' + (vision.what ? vision.what : '') + (note ? ' ' + note : '') +
         ' المقاسات لازم تتكتب بالأرقام — جهزت لك وصف جاهز تبعته للمهندس وكمّل عليه.'
       : 'مقدرتش أقرا الصورة دلوقتي. جهزت لك وصف جاهز فيه اللي محتاجه عشان تبعته للمهندس وتكمّل المقاسات.';
-    return json(res, { reply, handoff, gap: photoGap, saw: !!vision, visionFailed: !!failed, degraded: !vision });
+    return json(res, { reply, handoff, gap: photoGap, saw: !!vision, visionFailed: !!failed, visionError: failed || undefined, degraded: !vision });
   }
 
   return json(res, { error: 'not found' }, 404);
