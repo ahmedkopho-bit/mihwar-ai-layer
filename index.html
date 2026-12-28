@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مساعد الدولاب</title>
+<style>
+  :root { --ink:#12161c; --muted:#66707d; --line:#e2e6ec; --bg:#f6f7f9; }
+  * { box-sizing:border-box }
+  body { margin:0; font-family:"Segoe UI",Tahoma,system-ui,sans-serif; background:var(--bg); color:var(--ink) }
+  main { max-width:720px; margin:0 auto; padding:20px 16px 150px }
+  h1 { font-size:20px; margin:0 0 2px }
+  p.sub { margin:0 0 16px; color:var(--muted); font-size:13px }
+  .chat { display:flex; flex-direction:column; gap:8px }
+  .b { max-width:84%; padding:10px 14px; border-radius:16px; font-size:15px; line-height:1.7; white-space:pre-wrap }
+  .b.l { align-self:flex-start; background:#f1f3f6; border-bottom-right-radius:6px }
+  .b.u { align-self:flex-end; background:#12161c; color:#fff; border-bottom-left-radius:6px }
+  .b.t { color:#8a939f; letter-spacing:2px }
+  form { position:fixed; inset:auto 0 0 0; background:#fff; border-top:1px solid var(--line); padding:10px }
+  .row { max-width:720px; margin:0 auto; display:flex; gap:8px }
+  input[type=text] { flex:1; padding:12px 14px; border:1px solid var(--line); border-radius:14px; font:inherit }
+  button { padding:0 18px; border:0; border-radius:14px; background:var(--ink); color:#fff; font:inherit; cursor:pointer }
+  button:disabled { opacity:.45 }
+</style>
+<main>
+  <h1>مساعد الدولاب</h1>
+  <p class="sub">اتكلم عادي — وهو يسألك عن اللي ناقص ويجهّز الدولاب.</p>
+  <div class="chat" id="log"><div class="b l">أهلاً 👋 أنا مساعد الدولاب. قول لي المقاسات اللي في دماغك وأنا أجهّزهالك.</div></div>
+</main>
+<form id="f"><div class="row"><input id="t" type="text" placeholder="اكتب هنا…" autocomplete="off"><button id="s" type="submit">إرسال</button></div></form>
+<script>
+const log = document.getElementById('log');
+const history = [];
+function bubble(cls, text) { const d = document.createElement('div'); d.className = 'b ' + cls; d.textContent = text; log.appendChild(d); window.scrollTo(0, document.body.scrollHeight); return d; }
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const box = document.getElementById('t'), btn = document.getElementById('s');
+  const text = box.value.trim();
+  if (!text) return;
+  bubble('u', text); box.value = ''; btn.disabled = true;
+  history.push({ role: 'user', content: text });
+  const t = bubble('l t', '…');
+  try {
+    const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: history.slice(-10) }) });
+    const j = await r.json();
+    t.textContent = j.reply || 'معلش، مش قادر أرد دلوقتي.';
+    if (j.reply) history.push({ role: 'assistant', content: j.reply });
+  } catch (err) { t.textContent = 'مشكلة في الاتصال، جرب تاني.'; }
+  t.classList.remove('t'); btn.disabled = false; box.focus();
+});
+</script>
+</html>
