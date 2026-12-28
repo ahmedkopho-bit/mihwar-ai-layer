@@ -32,7 +32,8 @@ function systemPrompt() {
     'لو بعت صورة، قول له إنك شفتها وبتفهم منها الشكل، وإن المقاسات لازم تتكتب بالأرقام لأن الصورة لوحدها مش كفاية.',
     'لو طلب حاجة خارج الدولاب (مطبخ، سرير، حاجة تانية) قول له إنك مساعد الدولاب حاليًا.',
     'قاعدة إلزامية في params: لو ذكرت عدد ضلف في ردك، لازم تحطه في params.unit.door.leaves بنفس الرقم، و door.type يتحدد من كلامه (sliding للسحاب، hinged للمفصلي). ولو ذكرت مقاس في الرد لازم يكون موجود في params.',
-    'أرجع JSON فقط: {"reply":"الرد بالعامية","params":{"intent":"createUnit","unit":{"width":0,"depth":600,"height":0,"door":{"type":"hinged","leaves":0},"columns":[]}} أو null,"ready":true/false}',
+    'لو الطلب بره اللي الطبقة بتعمله (مطبخ، سرير، ركن مشطوف، باب مفصلي على وحدة سحاب، رسم أو تنفيذ تلقائي، أي حاجة مش من الأنواع المتاحة)، قول له بصراحة إن ده لسه مش متاح، وسمّي القدرة الناقصة بالظبط في gap.capability بكلام فني قصير يوصف الإضافة المطلوبة في الكود (مثال: «دعم أبواب سحاب بمفصلات على نفس الوحدة»).',
+    'أرجع JSON فقط: {"reply":"الرد بالعامية","params":{...} أو null,"ready":true/false,"gap":null أو {"capability":"اسم القدرة الناقصة بالمصري المختصر","detail":"سبب مختصر"}}',
   ].join('\n');
 }
 
@@ -45,6 +46,26 @@ function validate(params) {
   if (u.height && !inRange(u.height, BOUNDS.height)) errs.push('height');
   if (u.door && u.door.leaves !== undefined && !inRange(u.door.leaves, BOUNDS.leaves)) errs.push('leaves');
   return errs;
+}
+
+// ---------- capability gaps ----------
+// Every request the layer cannot serve is named here in concrete terms, so real usage
+// drives the feature roadmap. GET /api/gaps returns them newest-first.
+const GAPS = [];
+const GAP_LIMIT = 500;
+function logGap(entry) {
+  const row = {
+    id: 'gap-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+    at: new Date().toISOString(),
+    capability: String((entry && entry.capability) || '').slice(0, 160) || 'غير محدد',
+    detail: String((entry && entry.detail) || '').slice(0, 400),
+    request: String((entry && entry.request) || '').slice(0, 400),
+    source: (entry && entry.source) || 'chat',
+  };
+  GAPS.unshift(row);
+  if (GAPS.length > GAP_LIMIT) GAPS.length = GAP_LIMIT;
+  console.log('capability gap', row.id, row.capability);
+  return row;
 }
 
 const PAGE = fs.existsSync(path.join(__dirname, 'index.html')) ? path.join(__dirname, 'index.html') : path.join(__dirname, 'public', 'index.html');
@@ -162,6 +183,14 @@ const server = http.createServer(async (req, res) => {
     return res.end(HTML);
   }
   if (req.method === 'GET' && req.url === '/health') return json(res, { ok: true, model: MODEL, vision: VISION_MODEL, keyed: !!KEY });
+  if (req.method === 'GET' && req.url === '/api/gaps') return json(res, { count: GAPS.length, gaps: GAPS });
+  if (req.method === 'POST' && req.url === '/api/gaps') {
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 8000) return json(res, { error: 'too large' }, 413); }
+    let body = {};
+    try { body = JSON.parse(raw || '{}'); } catch { return json(res, { error: 'bad json' }, 400); }
+    return json(res, { gap: logGap({ ...body, source: body.source || 'manual' }) });
+  }
 
   if (req.method === 'POST' && req.url === '/api/chat') {
     let raw = '';
@@ -185,8 +214,15 @@ const server = http.createServer(async (req, res) => {
       try { out = JSON.parse(content); } catch { out = { reply: content }; }
       const errors = validate(out.params);
       const spec = describe(out.params, out.reply);
+      let gap = null;
+      if (out.gap && (out.gap.capability || out.gap.detail)) {
+        const lastUser = [...messages].reverse().find((m) => m && m.role === 'user');
+        gap = logGap({ capability: out.gap.capability, detail: out.gap.detail, request: lastUser && lastUser.content, source: 'chat' });
+      } else if (errors.length && out.ready) {
+        gap = logGap({ capability: 'تحويل الطلب لمقاسات صالحة داخل حدود الأداة (' + errors.join(', ') + ')', detail: 'الموديل رجّع مقاسات بره حدود الأداة', request: out.reply, source: 'validation' });
+      }
       // params stay server-side; the page gets the conversation plus a plain-Arabic spec once it is complete
-      return json(res, { reply: out.reply || 'تمام.', ready: !!out.ready, ms: Date.now() - started, paramsValid: errors.length === 0, spec });
+      return json(res, { reply: out.reply || 'تمام.', ready: !!out.ready, ms: Date.now() - started, paramsValid: errors.length === 0, spec, gap });
     } catch (err) {
       console.error('layer error', err.status || '', err.body || err.message);
       return json(res, { reply: 'معلش، الدماغ مشغول دلوقتي. جرب تاني بعد لحظة.' });
@@ -225,6 +261,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     const handoff = handoffText(vision);
+    const photoGap = (!vision || vision.clear === false || !(Array.isArray(vision.measurements_seen) && vision.measurements_seen.length))
+      ? logGap({
+          capability: 'قراءة مقاسات الوحدة من صورة (الصورة بتوصف الشكل بس، مش بتطلع مقاسات)',
+          detail: vision ? 'الموديل شاف الصورة لكن مفيش مقاسات مقروءة فيها' : 'موديل الرؤية مش متاح أو فشل',
+          request: 'صورة وحدة للتنفيذ',
+          source: 'photo',
+        })
+      : null;
     const note = vision && vision.is_furniture === false
       ? 'الصورة مش باينة فيها وحدة أثاث واضحة.'
       : (vision && vision.clear === false ? 'الصورة مش واضحة كفاية، فمحتاج منك المقاسات بالأرقام.' : '');
@@ -232,7 +276,7 @@ const server = http.createServer(async (req, res) => {
       ? 'شفت الصورة. ' + (vision.what ? vision.what : '') + (note ? ' ' + note : '') +
         ' المقاسات لازم تتكتب بالأرقام — جهزت لك وصف جاهز تبعته للمهندس وكمّل عليه.'
       : 'مقدرتش أقرا الصورة دلوقتي. جهزت لك وصف جاهز فيه اللي محتاجه عشان تبعته للمهندس وتكمّل المقاسات.';
-    return json(res, { reply, handoff, saw: !!vision, visionFailed: !!failed, degraded: !vision });
+    return json(res, { reply, handoff, gap: photoGap, saw: !!vision, visionFailed: !!failed, degraded: !vision });
   }
 
   return json(res, { error: 'not found' }, 404);
