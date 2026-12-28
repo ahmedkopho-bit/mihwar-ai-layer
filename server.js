@@ -39,7 +39,8 @@ function validate(params) {
   return errs;
 }
 
-const HTML = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
+const PAGE = fs.existsSync(path.join(__dirname, 'public', 'index.html')) ? path.join(__dirname, 'public', 'index.html') : path.join(__dirname, 'index.html');
+const HTML = fs.readFileSync(PAGE);
 
 function json(res, obj, status = 200) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*' });
