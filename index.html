@@ -25,13 +25,20 @@
   .spec-body { font-size:15px; line-height:1.8 }
   .spec-note { font-size:12.5px; color:#66707d; margin:8px 0 10px }
   .spec button { background:#0f7b4f; padding:8px 14px; border-radius:10px; font-size:13.5px }
+  .handoff { border:1px solid #d8dde5; background:#fff; border-radius:14px; padding:12px 14px; margin:14px 0 0 }
+  .handoff-title { font-size:13px; color:#3a4452; font-weight:600; margin-bottom:6px }
+  .handoff pre { margin:0 0 10px; font:inherit; font-size:14px; line-height:1.85; white-space:pre-wrap; color:#12161c }
+  .handoff button { background:#12161c; padding:8px 14px; border-radius:10px; font-size:13.5px }
+  .handoff-note { font-size:12.5px; color:#66707d; margin:0 0 10px }
+  #shot { padding:0 12px; background:#eef1f5; color:#12161c; border:1px solid var(--line) }
 </style>
 <main>
   <h1>مساعد الدولاب</h1>
   <p class="sub">اتكلم عادي — وهو يسألك عن اللي ناقص ويجهّز الدولاب.</p>
   <div class="chat" id="log"><div class="b l">أهلاً 👋 أنا مساعد الدولاب. قول لي المقاسات اللي في دماغك وأنا أجهّزهالك.</div></div>
 </main>
-<form id="f"><div class="row"><input id="t" type="text" placeholder="اكتب هنا…" autocomplete="off"><button id="s" type="submit">إرسال</button></div></form>
+<form id="f"><div class="row"><button id="shot" type="button" title="ابعت صورة">📷</button><input id="t" type="text" placeholder="اكتب هنا…" autocomplete="off"><button id="s" type="submit">إرسال</button></div>
+<input id="pick" type="file" accept="image/*" hidden></form>
 <script>
 const log = document.getElementById('log');
 const history = [];
@@ -51,7 +58,56 @@ function showSpec(spec) {
     catch (e) { document.getElementById('copySpec').textContent = 'مش قادر أنسخ'; }
   };
 }
+function showHandoff(text) {
+  document.querySelectorAll('.handoff').forEach(n => n.remove());
+  const box = document.createElement('div');
+  box.className = 'handoff';
+  box.innerHTML = '<div class="handoff-title">وصف جاهز تبعته للمهندس</div>' +
+    '<div class="handoff-note">الصورة لوحدها مش كفاية للتنفيذ — الوصف ده فيه اللي شفته والناقص.</div>' +
+    '<pre></pre><button type="button" id="copyHandoff">انسخ الوصف</button>';
+  box.querySelector('pre').textContent = text;
+  log.appendChild(box);
+  box.querySelector('#copyHandoff').onclick = async () => {
+    const b = box.querySelector('#copyHandoff');
+    try { await navigator.clipboard.writeText(text); b.textContent = 'اتنسخ ✓'; }
+    catch (e) { b.textContent = 'مش قادر أنسخ'; }
+  };
+  window.scrollTo(0, document.body.scrollHeight);
+}
+function shrink(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const max = 1280, scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
 function bubble(cls, text) { const d = document.createElement('div'); d.className = 'b ' + cls; d.textContent = text; log.appendChild(d); window.scrollTo(0, document.body.scrollHeight); return d; }
+document.getElementById('shot').addEventListener('click', () => document.getElementById('pick').click());
+document.getElementById('pick').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const shot = document.getElementById('shot'), btn = document.getElementById('s');
+  bubble('u', '📷 صورة');
+  shot.disabled = btn.disabled = true;
+  const t = bubble('l t', '…');
+  try {
+    const image = await shrink(file);
+    const r = await fetch('/api/photo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image }) });
+    const j = await r.json();
+    t.textContent = j.reply || 'معلش، مش قادر أقرا الصورة دلوقتي.';
+    t.classList.remove('t');
+    if (j.handoff) { showHandoff(j.handoff); history.push({ role: 'user', content: 'بعثتلك صورة للوحدة اللي عايزها.' }); }
+  } catch (err) { t.textContent = 'مشكلة في الاتصال، جرب تاني.'; t.classList.remove('t'); }
+  shot.disabled = btn.disabled = false;
+});
 document.getElementById('f').addEventListener('submit', async (e) => {
   e.preventDefault();
   const box = document.getElementById('t'), btn = document.getElementById('s');
