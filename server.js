@@ -25,6 +25,8 @@ function systemPrompt() {
     'العمق الافتراضي ٦٠ سم لو ما قالوش، ومتسألش عنه إلا لو هو فتح الموضوع.',
     'اكتب المقاسات في ردودك بالمتر وبالأرقام العربية زي «١.٢ متر» و«٢ متر» و«٦٠ سم»، ومتكتبش مم إلا لو المستخدم كتبها بنفسه.',
     'خلي الرد قصير وطبيعي، سطر أو سطرين بالكتير.',
+    'مهم جدًا: إنت مش بتبني الدولاب. ممنوع تقول «الدولاب جاهز» أو «تم» أو «اتعمل» — قول «المقاسات اتسجلت» أو «المقاسات كاملة» بس.',
+    'لو المستخدم عدّل رقم في وسط الكلام (مثلاً «خليها ٣ ضلفة»)، طبّق التعديل على المقاسات فورًا واذكر المقاس الجديد في ردك قبل أي حاجة تانية.',
     'لو طلب حاجة خارج الدولاب (مطبخ، سرير، حاجة تانية) قول له إنك مساعد الدولاب حاليًا.',
     'أرجع JSON فقط: {"reply":"الرد بالعامية","params":{"intent":"createUnit","unit":{"width":0,"depth":600,"height":0,"door":{"type":"hinged","leaves":0},"columns":[]}} أو null,"ready":true/false}',
   ].join('\n');
@@ -41,7 +43,19 @@ function validate(params) {
   return errs;
 }
 
-const PAGE = fs.existsSync(path.join(__dirname, 'public', 'index.html')) ? path.join(__dirname, 'public', 'index.html') : path.join(__dirname, 'index.html');
+const PAGE = fs.existsSync(path.join(__dirname, 'index.html')) ? path.join(__dirname, 'index.html') : path.join(__dirname, 'public', 'index.html');
+
+// Plain-Arabic spec, shown only once the numbers are complete and inside the tool's bounds.
+function describe(params) {
+  const u = params && params.unit;
+  if (!u || !u.width || !u.height) return null;
+  if (validate(params).length) return null;
+  const m = (mm) => (mm >= 1000 ? (Math.round(mm / 100) / 10) + ' متر' : Math.round(mm / 10) + ' سم');
+  const parts = ['العرض ' + m(u.width), 'الارتفاع ' + m(u.height), 'العمق ' + m(u.depth || 600)];
+  if (u.door && u.door.leaves) parts.push(u.door.leaves + ' ضلفة');
+  return { text: parts.join(' · '), width: u.width, height: u.height, depth: u.depth || 600, doors: (u.door && u.door.leaves) || 0 };
+}
+
 const HTML = fs.readFileSync(PAGE);
 
 function json(res, obj, status = 200) {
@@ -91,8 +105,9 @@ const server = http.createServer(async (req, res) => {
       let out = {};
       try { out = JSON.parse(content); } catch { out = { reply: content }; }
       const errors = validate(out.params);
-      // params stay server-side: only the conversational reply goes back to the page
-      return json(res, { reply: out.reply || 'تمام.', ready: !!out.ready, ms: Date.now() - started, paramsValid: errors.length === 0 });
+      const spec = describe(out.params);
+      // params stay server-side; the page gets the conversation plus a plain-Arabic spec once it is complete
+      return json(res, { reply: out.reply || 'تمام.', ready: !!out.ready, ms: Date.now() - started, paramsValid: errors.length === 0, spec });
     } catch (err) {
       console.error('layer error', err);
       return json(res, { reply: 'معلش، حصلت مشكلة. جرب تاني.' });
