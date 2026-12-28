@@ -37,6 +37,25 @@ function systemPrompt() {
   ].join('\n');
 }
 
+// The model sometimes answers in metres ("٢ متر" → 2). The tool works in millimetres, so a
+// value that can only be metres is scaled up before validation.
+function normalize(params) {
+  const u = params && params.unit;
+  if (!u) return params;
+  for (const k of ['width', 'depth', 'height']) {
+    let v = u[k];
+    if (typeof v === 'string') v = Number(fromArabicDigits(v).replace(/[^0-9.]/g, ''));
+    if (!Number.isFinite(v) || v <= 0) { delete u[k]; continue; }
+    if (v < 100) v = Math.round(v * 1000);
+    u[k] = Math.round(v);
+  }
+  if (u.door && typeof u.door.leaves === 'string') {
+    const n = Number(fromArabicDigits(u.door.leaves).replace(/[^0-9]/g, ''));
+    if (Number.isFinite(n)) u.door.leaves = n; else delete u.door.leaves;
+  }
+  return params;
+}
+
 function validate(params) {
   if (!params || !params.unit) return [];
   const u = params.unit, errs = [];
@@ -212,6 +231,7 @@ const server = http.createServer(async (req, res) => {
       const content = parsed.choices?.[0]?.message?.content || '{}';
       let out = {};
       try { out = JSON.parse(content); } catch { out = { reply: content }; }
+      normalize(out.params);
       const errors = validate(out.params);
       const spec = describe(out.params, out.reply);
       let gap = null;
