@@ -50,9 +50,11 @@ function describe(params) {
   const u = params && params.unit;
   if (!u || !u.width || !u.height) return null;
   if (validate(params).length) return null;
-  const m = (mm) => (mm >= 1000 ? (Math.round(mm / 100) / 10) + ' متر' : Math.round(mm / 10) + ' سم');
+  const AR = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+  const ar = (v) => String(v).replace(/[0-9]/g, (d) => AR[Number(d)]);
+  const m = (mm) => ar(mm >= 1000 ? (Math.round(mm / 100) / 10) + ' متر' : Math.round(mm / 10) + ' سم');
   const parts = ['العرض ' + m(u.width), 'الارتفاع ' + m(u.height), 'العمق ' + m(u.depth || 600)];
-  if (u.door && u.door.leaves) parts.push(u.door.leaves + ' ضلفة');
+  if (u.door && u.door.leaves) parts.push(ar(u.door.leaves) + ' ضلفة');
   return { text: parts.join(' · '), width: u.width, height: u.height, depth: u.depth || 600, doors: (u.door && u.door.leaves) || 0 };
 }
 
