@@ -60,6 +60,19 @@ window.addEventListener('message', (e) => {
   else waiting.reject(new Error(d.error || 'no_assertion'));
   waiting = null;
 });
+// The login popup hands the assertion back in the URL fragment when it has no opener.
+(function readHandedBack() {
+  const m = /(?:^#|&)a=([^&]+)/.exec(location.hash || '');
+  if (!m) return;
+  try {
+    const payload = JSON.parse(decodeURIComponent(m[1]));
+    if (payload && payload.ok && payload.assertion && payload.assertion.sig) {
+      heldAssertion = payload.assertion;
+      if (waiting) { waiting.resolve(heldAssertion); waiting = null; }
+    } else if (waiting) { waiting.reject(new Error('no_assertion')); waiting = null; }
+  } catch (e) {}
+  history.replaceState(null, '', location.pathname + location.search);
+})();
 function needAssertion() {
   if (heldAssertion && heldAssertion.exp - Date.now() > 5000) return Promise.resolve(heldAssertion);
   return new Promise((resolve, reject) => {
