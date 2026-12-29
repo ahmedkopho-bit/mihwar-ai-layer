@@ -46,6 +46,31 @@
 <script>
 const log = document.getElementById('log');
 const history = [];
+
+// --- owner session: the assertion comes from his own Mihwar page, never from here ---
+const MIWHAR_SITE = 'https://ahmedkopho-bit.github.io/room-3d/engineers/';
+let heldAssertion = null;
+let waiting = null;
+window.addEventListener('message', (e) => {
+  if (e.origin !== 'https://ahmedkopho-bit.github.io') return;
+  const d = e.data || {};
+  if (d.type !== 'mihwar-assertion') return;
+  if (!waiting) return;
+  if (d.ok && d.assertion && d.assertion.sig) waiting.resolve(d.assertion);
+  else waiting.reject(new Error(d.error || 'no_assertion'));
+  waiting = null;
+});
+function needAssertion() {
+  if (heldAssertion && heldAssertion.exp - Date.now() > 5000) return Promise.resolve(heldAssertion);
+  return new Promise((resolve, reject) => {
+    const popup = window.open(MIWHAR_SITE + '?layer=1', 'mihwar-owner', 'width=480,height=680');
+    if (!popup) return reject(new Error('popup_blocked'));
+    waiting = {
+      resolve: (a) => { heldAssertion = a; try { popup.close(); } catch (e) {} resolve(a); },
+      reject: (err) => { try { popup.close(); } catch (e) {} reject(err); },
+    };
+  });
+}
 function showSpec(spec) {
   let box = document.getElementById('spec');
   if (!box) {
@@ -55,11 +80,48 @@ function showSpec(spec) {
     log.parentElement.insertBefore(box, log.nextSibling);
   }
   box.innerHTML = '<div class="spec-title">المقاسات المسجّلة</div><div class="spec-body">' + spec.text +
-    '</div><div class="spec-note">لسه محتاج تبنيها في أداة الدولاب — الطبقة مش بتبني لوحدها لحد دلوقتي.</div>' +
-    '<button type="button" id="copySpec">انسخ المقاسات</button>';
+    '</div><div class="spec-note">لو المقاسات صح، اضغط أنشئ التصميم — هيتعمل في حسابك على محور بعد ما تسجّل دخولك.</div>' +
+    '<button type="button" id="copySpec">انسخ المقاسات</button>' +
+    '<button type="button" id="buildSpec">أنشئ التصميم</button>' +
+    '<div class="spec-note" id="buildNote"></div>';
   document.getElementById('copySpec').onclick = async () => {
     try { await navigator.clipboard.writeText(spec.text); document.getElementById('copySpec').textContent = 'اتنسخت ✓'; }
     catch (e) { document.getElementById('copySpec').textContent = 'مش قادر أنسخ'; }
+  };
+  const buildBtn = document.getElementById('buildSpec');
+  const note = document.getElementById('buildNote');
+  buildBtn.onclick = async () => {
+    if (buildBtn.disabled) return;
+    buildBtn.disabled = true;
+    note.textContent = 'بجهّز الجلسة…';
+    try {
+      const a = await needAssertion();
+      note.textContent = 'بنشئ التصميم…';
+      const r = await fetch('/api/build', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: spec.token, assertion: a, title: 'دولاب من المساعد' }),
+      });
+      const j = await r.json();
+      if (j && j.ok) {
+        note.innerHTML = '';
+        const link = document.createElement('a');
+        link.href = j.url; link.textContent = 'افتح التصميم في محور ←'; link.target = '_blank'; link.rel = 'noopener';
+        link.style.cssText = 'display:inline-block;margin-top:6px;color:#0f7b4f;font-weight:600';
+        note.appendChild(link);
+        const done = document.createElement('div');
+        done.textContent = j.reused ? 'التصميم ده كان متعمل قبل كده — فتحت نفس المشروع.' : 'اتعمل في حسابك.';
+        done.style.cssText = 'font-size:12.5px;color:#66707d;margin-top:4px';
+        note.appendChild(done);
+        buildBtn.textContent = 'تم ✓';
+      } else {
+        note.textContent = (j && j.reply) || 'محور رفض الإنشاء.';
+        buildBtn.disabled = false;
+      }
+    } catch (e) {
+      note.textContent = 'مشكلة في الاتصال، جرب تاني.';
+      buildBtn.disabled = false;
+    }
   };
 }
 function showGap(gap) {
