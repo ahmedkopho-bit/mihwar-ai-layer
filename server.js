@@ -11,6 +11,9 @@ const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
 const VISION_MODEL = process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
 const KEY = process.env.GROQ_API_KEY || '';
+const LAYER_SECRET = process.env.MIHWAR_LAYER_SECRET || '';
+const GATEWAY_URL = process.env.MIHWAR_GATEWAY_URL || 'https://mihwar-engineers-staging.onrender.com/api/layer/furniture-projects';
+const crypto = require('node:crypto');
 
 const BOUNDS = { width: [180, 8000], depth: [120, 2400], height: [100, 4000], leaves: [0, 8] };
 const DOOR_TYPES = ['none', 'hinged', 'sliding', 'glass', 'mirror', 'sliding-glass', 'aluminum-glass'];
@@ -85,6 +88,27 @@ function logGap(entry) {
   if (GAPS.length > GAP_LIMIT) GAPS.length = GAP_LIMIT;
   console.log('capability gap', row.id, row.capability);
   return row;
+}
+
+// Specs waiting for a confirm tap. The page only ever holds a token, never the parameters.
+const SPECS = new Map();
+const SPEC_TTL = 30 * 60 * 1000;
+function keepSpec(params) {
+  const token = crypto.randomBytes(16).toString('hex');
+  SPECS.set(token, { params, at: Date.now() });
+  for (const [k, v] of SPECS) if (Date.now() - v.at > SPEC_TTL) SPECS.delete(k);
+  return token;
+}
+
+let buildDraft = null;
+try { buildDraft = require('./build-draft.cjs').buildDraft; } catch (e) { console.error('engine unavailable', e.message); }
+
+// Must match the gateway's canonical() byte for byte, or every signature is rejected.
+function canonical(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  const keys = Object.keys(value).sort();
+  return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
 }
 
 const PAGE = fs.existsSync(path.join(__dirname, 'index.html')) ? path.join(__dirname, 'index.html') : path.join(__dirname, 'public', 'index.html');
@@ -202,6 +226,53 @@ const server = http.createServer(async (req, res) => {
     return res.end(HTML);
   }
   if (req.method === 'GET' && req.url === '/health') return json(res, { ok: true, model: MODEL, vision: VISION_MODEL, keyed: !!KEY });
+  if (req.method === 'GET' && req.url === '/api/capabilities') {
+    return json(res, { build: !!(LAYER_SECRET && buildDraft), needsSession: true, gateway: LAYER_SECRET ? GATEWAY_URL : null });
+  }
+
+  if (req.method === 'POST' && req.url === '/api/build') {
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 8000) return json(res, { error: 'too large' }, 413); }
+    let body = {};
+    try { body = JSON.parse(raw || '{}'); } catch { return json(res, { error: 'bad json' }, 400); }
+    if (!LAYER_SECRET || !buildDraft) return json(res, { ok: false, reason: 'not_enabled', reply: 'الإنشاء في محور لسه مش متفعّل.' });
+    if (!body.assertion) return json(res, { ok: false, reason: 'no_session', reply: 'محتاج تسجّل دخول محور الأول عشان أقدر أنشئ التصميم في حسابك.' });
+    const held = SPECS.get(String(body.token || ''));
+    if (!held) return json(res, { ok: false, reason: 'spec_expired', reply: 'المقاسات دي انتهت صلاحيتها، اكتبها تاني وأنا أجهّزها.' });
+
+    let built;
+    try { built = buildDraft(held.params); }
+    catch (e) { return json(res, { ok: false, reason: 'draft_failed', reply: 'المقاسات دي مش متوافقة مع أداة الدولاب: ' + (e.message || '') }); }
+
+    const spec = { kind: 'wardrobe', title: (body.title || 'دولاب من المساعد').slice(0, 100), draft: built.draft };
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const confirm = crypto.randomBytes(16).toString('hex');
+    const ts = Date.now();
+    const hash = crypto.createHmac('sha256', 'spec').update(canonical({ kind: spec.kind, title: spec.title, draft: spec.draft })).digest('hex');
+    const sig = crypto.createHmac('sha256', LAYER_SECRET).update([hash, nonce, String(ts), confirm].join('\n')).digest('hex');
+    try {
+      const r = await fetch(GATEWAY_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ spec, nonce, ts, confirm, sig, assertion: body.assertion }),
+      });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) return json(res, { ok: false, reason: out.error || ('gateway ' + r.status), reply: 'محور رفض الإنشاء (' + (out.error || r.status) + ')، التصميم ما اتعملش.' });
+      SPECS.delete(String(body.token));
+      return json(res, {
+        ok: true,
+        id: out.id,
+        title: out.title || spec.title,
+        reused: !!out.reused,
+        url: 'https://ahmedkopho-bit.github.io/room-3d/engineers/furniture/' + out.id,
+        warnings: built.warnings.length,
+      });
+    } catch (e) {
+      console.error('gateway error', String(e).slice(0, 200));
+      return json(res, { ok: false, reason: 'gateway_unreachable', reply: 'مقدرتش أوصل محور دلوقتي، التصميم ما اتعملش.' });
+    }
+  }
+
   if (req.method === 'GET' && req.url === '/api/models') {
     if (!KEY) return json(res, { error: 'no key' });
     try {
@@ -252,6 +323,7 @@ const server = http.createServer(async (req, res) => {
         gap = logGap({ capability: 'تحويل الطلب لمقاسات صالحة داخل حدود الأداة (' + errors.join(', ') + ')', detail: 'الموديل رجّع مقاسات بره حدود الأداة', request: out.reply, source: 'validation' });
       }
       // params stay server-side; the page gets the conversation plus a plain-Arabic spec once it is complete
+      if (spec) spec.token = keepSpec(out.params);
       return json(res, { reply: out.reply || 'تمام.', ready: !!out.ready, ms: Date.now() - started, paramsValid: errors.length === 0, spec, gap });
     } catch (err) {
       console.error('layer error', err.status || '', err.body || err.message);
