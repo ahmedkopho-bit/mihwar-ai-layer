@@ -264,7 +264,7 @@ const server = http.createServer(async (req, res) => {
         id: out.id,
         title: out.title || spec.title,
         reused: !!out.reused,
-        url: 'https://ahmedkopho-bit.github.io/room-3d/engineers/furniture/' + out.id,
+        url: 'https://ahmedkopho-bit.github.io/room-3d/engineers/?mode=owner&furniture=' + encodeURIComponent(spec.kind) + '&project=' + encodeURIComponent(out.id),
         warnings: built.warnings.length,
       });
     } catch (e) {
