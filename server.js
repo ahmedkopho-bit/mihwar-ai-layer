@@ -257,7 +257,7 @@ const server = http.createServer(async (req, res) => {
         body: JSON.stringify({ spec, nonce, ts, confirm, sig, assertion: body.assertion }),
       });
       const out = await r.json().catch(() => ({}));
-      if (!r.ok) return json(res, { ok: false, reason: out.error || ('gateway ' + r.status), reply: 'محور رفض الإنشاء (' + (out.error || r.status) + ')، التصميم ما اتعملش.' });
+      if (!r.ok) return json(res, { ok: false, reason: out.error || ('gateway ' + r.status), status: r.status, reply: 'محور رفض الإنشاء (' + (out.error || r.status) + ')، التصميم ما اتعملش.' });
       SPECS.delete(String(body.token));
       return json(res, {
         ok: true,
