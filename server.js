@@ -28,6 +28,7 @@ function systemPrompt() {
     'أنواع الأبواب: ' + DOOR_TYPES.join(', ') + '. أنواع التقسيم: ' + CELL_TYPES.join(', ') + '.',
     'العمق الافتراضي ٦٠ سم لو ما قالوش، ومتسألش عنه إلا لو هو فتح الموضوع.',
     'اكتب المقاسات في ردودك بالمتر وبالأرقام العربية زي «١.٢ متر» و«٢ متر» و«٦٠ سم»، ومتكتبش مم إلا لو المستخدم كتبها بنفسه.',
+    'لو كتب رقم من غير وحدة (زي «١٨٠» أو «2000»)، اعتبره سنتيمتر للعرض والارتفاع والعمق (يعني ١٨٠ = ١٨٠٠ مم)، إلا لو قال «متر» أو «مم» بنفسه.',
     'خلي الرد قصير وطبيعي، سطر أو سطرين بالكتير.',
     'مهم جدًا: إنت مش بتبني الدولاب. ممنوع تقول «الدولاب جاهز» أو «تم» أو «اتعمل» — قول «المقاسات اتسجلت» أو «المقاسات كاملة» بس.',
     'لو المستخدم عدّل رقم في وسط الكلام (مثلاً «خليها ٣ ضلفة»)، طبّق التعديل على المقاسات فورًا واذكر المقاس الجديد في ردك قبل أي حاجة تانية.',
@@ -116,6 +117,12 @@ const PAGE = fs.existsSync(path.join(__dirname, 'index.html')) ? path.join(__dir
 const AR = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
 const ar = (v) => String(v).replace(/[0-9]/g, (d) => AR[Number(d)]);
 const fromArabicDigits = (s) => String(s || '').replace(/[٠-٩]/g, (d) => String(AR.indexOf(d)));
+
+// The model reads Arabic-Indic digits unreliably ("١٨٠" came back as 0.18 m), so the user's own
+// words are converted to ASCII digits before the model sees them.
+const asciiDigits = (s) => String(s || '')
+  .replace(/[٠-٩]/g, (d) => String(AR.indexOf(d)))
+  .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
 
 // Door count the model said in words but forgot to put in params ("٦ ضلفة").
 function doorsFromReply(reply) {
@@ -297,7 +304,8 @@ const server = http.createServer(async (req, res) => {
     for await (const chunk of req) { raw += chunk; if (raw.length > 40000) return json(res, { error: 'too large' }, 413); }
     let body = {};
     try { body = JSON.parse(raw || '{}'); } catch { return json(res, { error: 'bad json' }, 400); }
-    const messages = Array.isArray(body.messages) ? body.messages.slice(-10) : [];
+    const messages = (Array.isArray(body.messages) ? body.messages.slice(-10) : [])
+      .map((m) => (m && typeof m.content === 'string' ? { ...m, content: asciiDigits(m.content) } : m));
     if (!messages.length) return json(res, { error: 'empty' }, 400);
     if (!KEY) return json(res, { reply: 'الخدمة لسه مش مظبوطة (مفتاح الموديل ناقص).' });
 

@@ -145,7 +145,10 @@ function showSpec(spec) {
     note.textContent = 'بجهّز الجلسة…';
     try { localStorage.setItem('mihwar.pendingBuild', JSON.stringify({ token: spec.token, title: 'دولاب من المساعد', at: Date.now() })); } catch (e) {}
     try {
-      const a = await needAssertion();
+      const a = await Promise.race([
+        needAssertion(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('session_timeout')), 45000)),
+      ]);
       note.textContent = 'بنشئ التصميم…';
       const r = await fetch('/api/build', {
         method: 'POST',
@@ -169,7 +172,11 @@ function showSpec(spec) {
         buildBtn.disabled = false;
       }
     } catch (e) {
-      note.textContent = 'مشكلة في الاتصال، جرب تاني.';
+      const why = String((e && e.message) || '');
+      const session = why === 'session_timeout' || /no_assertion|popup_blocked|assertion|session/i.test(why);
+      note.textContent = session
+        ? 'مش قادر أوصل لجلسة محور. اعمل تحديث للصفحة وسجّل الدخول من جديد، وبعدها اضغط «أنشئ التصميم» تاني. ولو المتصفح منع النافذة اللي بتفتح، اسمح بالنوافذ المنبثقة.'
+        : 'مشكلة في الاتصال، جرب تاني.';
       buildBtn.disabled = false;
     }
   };
