@@ -72,7 +72,7 @@ window.addEventListener('message', (e) => {
       else finishPending(payload.assertion);
     } else if (waiting) { waiting.reject(new Error('no_assertion')); waiting = null; }
   } catch (e) {}
-  history.replaceState(null, '', location.pathname + location.search);
+  window.history.replaceState(null, '', location.pathname + location.search);
 })();
 
 // The login window came back here with an assertion; finish the design it was for.
