@@ -35,17 +35,72 @@
   .gap-body { font-size:14.5px; line-height:1.8 }
   .gap-note { font-size:12.5px; color:#66707d; margin:8px 0 0 }
   #shot { padding:0 12px; background:#eef1f5; color:#12161c; border:1px solid var(--line) }
+  .tools { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px }
+  .tools button { background:#fff; color:#12161c; border:1px solid var(--line); border-radius:999px; padding:7px 12px; font-size:13px }
+  .tools button[aria-pressed="true"] { background:#12161c; color:#fff; border-color:#12161c }
 </style>
 <main>
-  <h1>مساعد الدولاب</h1>
-  <p class="sub">اتكلم عادي — وهو يسألك عن اللي ناقص ويجهّز الدولاب.</p>
-  <div class="chat" id="log"><div class="b l">أهلاً 👋 أنا مساعد الدولاب. قول لي المقاسات اللي في دماغك وأنا أجهّزهالك.</div></div>
+  <h1 id="ttl">مساعد محور</h1>
+  <p class="sub" id="sub">اختار الأداة واتكلم عادي — وهو يسألك عن اللي ناقص.</p>
+  <div class="tools" id="tools"></div>
+  <div class="chat" id="log"></div>
 </main>
 <form id="f"><div class="row"><button id="shot" type="button" title="ابعت صورة">📷</button><input id="t" type="text" placeholder="اكتب هنا…" autocomplete="off"><button id="s" type="submit">إرسال</button></div>
 <input id="pick" type="file" accept="image/*" hidden></form>
 <script>
 const log = document.getElementById('log');
 const history = [];
+
+// One assistant, one tool at a time. Only the furniture tool saves a project today; the
+// others answer, ask what is missing, and hand back a written brief.
+const TOOLS = [
+  ['wardrobe', 'قسم الأثاث'],
+  ['kitchen', 'المطابخ'],
+  ['survey', 'رفع المقاسات'],
+  ['interior', 'التصور الداخلي'],
+  ['studio', 'الاستوديو'],
+  ['photo', 'صورة ← مجسم'],
+  ['musaeer', 'المُسعِّر'],
+];
+const GREET = {
+  wardrobe: 'أهلاً 👋 أنا مساعد قسم الأثاث. عايز دولاب، وحدة تلفاز، سرير، ولا نيش؟ وقول لي المقاسات.',
+  kitchen: 'أهلاً 👋 مساعد المطابخ. قول لي طول الحيطة اللي المطبخ عليها وشكل التخطيط، وأنا أسألك على اللي ناقص.',
+  survey: 'أهلاً 👋 مساعد رفع المقاسات. قول لي أبعاد الغرفة، وأنا أجمّع باقي التفاصيل.',
+  interior: 'أهلاً 👋 مساعد التصور الداخلي. قول لي المكان والستايل اللي بتحبه.',
+  studio: 'أهلاً 👋 مساعد الاستوديو. عايز صورة منتج ولا فيديو؟',
+  photo: 'أهلاً 👋 مساعد «صورة ← مجسم». قول لي المنتج والأبعاد التقريبية.',
+  musaeer: 'أهلاً 👋 مساعد المُسعِّر. قول لي البند أو الشغل اللي عايز تسعّره.',
+};
+const TOOL_TITLE = { wardrobe: 'مساعد قسم الأثاث', kitchen: 'مساعد المطابخ', survey: 'مساعد رفع المقاسات', interior: 'مساعد التصور الداخلي', studio: 'مساعد الاستوديو', photo: 'مساعد صورة ← مجسم', musaeer: 'مساعد المُسعِّر' };
+let tool = 'wardrobe';
+function setTool(id, quiet) {
+  if (!TOOL_TITLE[id]) id = 'wardrobe';
+  tool = id;
+  history.length = 0;
+  log.textContent = '';
+  const g = document.createElement('div');
+  g.className = 'b l';
+  g.textContent = GREET[id];
+  log.appendChild(g);
+  document.getElementById('ttl').textContent = TOOL_TITLE[id];
+  document.title = TOOL_TITLE[id];
+  for (const b of document.querySelectorAll('#tools button')) b.setAttribute('aria-pressed', String(b.dataset.tool === id));
+  if (!quiet) { try { window.history.replaceState(null, '', '#tool=' + id); } catch (e) {} }
+}
+(function buildChips() {
+  const box = document.getElementById('tools');
+  for (const [id, label] of TOOLS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.tool = id;
+    b.textContent = label;
+    b.setAttribute('aria-pressed', 'false');
+    b.onclick = () => setTool(id);
+    box.appendChild(b);
+  }
+  const m = /(?:^#|&)tool=([a-z]+)/.exec(location.hash || '');
+  setTool(m && TOOL_TITLE[m[1]] ? m[1] : 'wardrobe', true);
+})();
 
 // --- owner session: the assertion comes from his own Mihwar page, never from here ---
 const MIWHAR_SITE = 'https://ahmedkopho-bit.github.io/room-3d/engineers/';
@@ -251,10 +306,11 @@ document.getElementById('f').addEventListener('submit', async (e) => {
   history.push({ role: 'user', content: text });
   const t = bubble('l t', '…');
   try {
-    const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: history.slice(-10) }) });
+    const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: history.slice(-10), tool }) });
     const j = await r.json();
     t.textContent = j.reply || 'معلش، مش قادر أرد دلوقتي.';
     if (j.reply) history.push({ role: 'assistant', content: j.reply });
+    if (j.handoff) showHandoff(j.handoff);
     if (j.spec) showSpec(j.spec);
     if (j.gap) showGap(j.gap);
   } catch (err) { t.textContent = 'مشكلة في الاتصال، جرب تاني.'; }

@@ -19,9 +19,22 @@ const BOUNDS = { width: [180, 8000], depth: [120, 2400], height: [100, 4000], le
 const DOOR_TYPES = ['none', 'hinged', 'sliding', 'glass', 'mirror', 'sliding-glass', 'aluminum-glass'];
 const CELL_TYPES = ['open', 'shelves', 'short-hang', 'long-hang', 'drawer', 'glass', 'upper', 'decor', 'mirror', 'fluted', 'vanity'];
 
+// The furniture tool is one store with four kinds; the other tools each have their own store.
+const KINDS = { wardrobe: 'دولاب', tv: 'وحدة تلفاز', bedroom: 'سرير', niche: 'نيش' };
+const TOOLS = {
+  wardrobe: { label: 'قسم الأثاث', builds: true },
+  kitchen: { label: 'قسم المطابخ', builds: false },
+  survey: { label: 'رفع المقاسات', builds: false },
+  interior: { label: 'التصور الداخلي', builds: false },
+  studio: { label: 'استوديو الصور والفيديو', builds: false },
+  photo: { label: 'صورة ← مجسم', builds: false },
+  musaeer: { label: 'المُسعِّر', builds: false },
+};
+
 function systemPrompt() {
   return [
     'أنت مساعد محور للدولاب. بتكلم المستخدم بالمصري العامي، ودود ومختصر، زي شات طبيعي.',
+    'قسم الأثاث فيه أربع أنواع: دولاب، وحدة تلفاز، سرير، نيش. لو النوع مش واضح من كلامه اسأله سؤال واحد: «دولاب ولا وحدة تلفاز ولا سرير ولا نيش؟»، وحط النوع في params.unit.kind بقيمة واحدة من: wardrobe أو tv أو bedroom أو niche.',
     'مهمتك: تفهم اللي عايزه وتوصله لمقاسات الدولاب. لو ناقص أي حاجة أساسية (العرض، عدد الضلف، الارتفاع) اسأل عنها سؤال واحد بس في كل رد، بكلام طبيعي زي «عرض الدولاب كام؟».',
     'لو قال مقاسات كاملة، لخّصها له بكلام عادي واسأله لو عايز يعدل حاجة. متعرضش أي JSON ولا أسماء حقول ولا أرقام فنية للمستخدم أبدًا.',
     'المقاسات بالملليمتر: العرض ' + BOUNDS.width[0] + '-' + BOUNDS.width[1] + '، العمق ' + BOUNDS.depth[0] + '-' + BOUNDS.depth[1] + '، الارتفاع ' + BOUNDS.height[0] + '-' + BOUNDS.height[1] + '، الضلف ' + BOUNDS.leaves[0] + '-' + BOUNDS.leaves[1] + '.',
@@ -35,9 +48,60 @@ function systemPrompt() {
     'لو سأل «فين الدولاب» أو «فين المشروع» أو «هو فين»، قول له بوضوح إن المقاسات بس اللي اتسجلت والدولاب نفسه لسه ما اتبناش، وإنه يقدر ينسخ المقاسات ويبنيها في أداة الدولاب دلوقتي.',
     'لو بعت صورة، قول له إنك شفتها وبتفهم منها الشكل، وإن المقاسات لازم تتكتب بالأرقام لأن الصورة لوحدها مش كفاية.',
     'لو طلب حاجة خارج الدولاب (مطبخ، سرير، حاجة تانية) قول له إنك مساعد الدولاب حاليًا.',
-    'قاعدة إلزامية في params: لو ذكرت عدد ضلف في ردك، لازم تحطه في params.unit.door.leaves بنفس الرقم، و door.type يتحدد من كلامه (sliding للسحاب، hinged للمفصلي). ولو ذكرت مقاس في الرد لازم يكون موجود في params.',
+    'قاعدة إلزامية في params: لازم params.unit.kind يكون موجود دايماً، ولو ذكرت عدد ضلف في ردك، لازم تحطه في params.unit.door.leaves بنفس الرقم، و door.type يتحدد من كلامه (sliding للسحاب، hinged للمفصلي). ولو ذكرت مقاس في الرد لازم يكون موجود في params.',
     'لو الطلب بره اللي الطبقة بتعمله (مطبخ، سرير، ركن مشطوف، باب مفصلي على وحدة سحاب، رسم أو تنفيذ تلقائي، أي حاجة مش من الأنواع المتاحة)، قول له بصراحة إن ده لسه مش متاح، وسمّي القدرة الناقصة بالظبط في gap.capability بكلام فني قصير يوصف الإضافة المطلوبة في الكود (مثال: «دعم أبواب سحاب بمفصلات على نفس الوحدة»).',
     'أرجع JSON فقط: {"reply":"الرد بالعامية","params":{...} أو null,"ready":true/false,"gap":null أو {"capability":"اسم القدرة الناقصة بالمصري المختصر","detail":"سبب مختصر"}}',
+  ].join('\n');
+}
+
+
+// One assistant, one tool at a time. Only the furniture tool can save a project today; the
+// rest answer, ask what is missing, and hand back a written brief the tool can be opened with.
+const TOOL_PROMPTS = {
+  kitchen: [
+    'أنت مساعد محور لقسم المطابخ (تصميم المطبخ وحساب الألواح). بتكلم المستخدم بالمصري العامي، ودود ومختصر.',
+    'اسأل سؤال واحد بس في كل رد، وبالترتيب ده: طول الحيطة أو الحيطة اللي المطبخ عليها بالمتر، شكل التخطيط (خط واحد ولا L ولا U)، ارتفاع الوحدات، عمق الوحدات، الأجهزة (بوتاجاز، حوض، ثلاجة، شفاط) وأماكنها، والخامة أو اللون.',
+    'مهم: إنشاء مشروع مطبخ من الشات لسه مش متاح. متقولش إنك عملت مشروع. لما المقاسات الأساسية تكتمل، حط في handoff وصف قصير (سطرين بالكتير) فيه المقاسات والتخطيط والأجهزة، عشان يفتح بيه أداة المطبخ ويكمّل بنفسه.',
+    'لو طلب حاجة المطبخ مش بيعملها (تركيب، أسعار نهائية، رسم تنفيذي)، قول كده بصراحة وسمّي القدرة الناقصة في gap.capability.',
+  ],
+  survey: [
+    'أنت مساعد محور لرفع المقاسات (بلان الغرفة وتصدير DXF/STEP). بالمصري العامي، مختصر.',
+    'اسأل سؤال واحد في كل رد: أبعاد الغرفة (الطول والعرض)، هل مستطيلة ولا L ولا U، ارتفاع السقف، الأبواب والشبابيك ومقاساتها وأماكنها، أي عواميد أو تكييفات أو سباكة، وسماكة الحيطة لو مهمة.',
+    'مهم: إنشاء بلان من الشات لسه مش متاح. متقولش إنك عملت البلان. لما الأبعاد الأساسية تكتمل، حط في handoff وصف قصير للبلان (الغرفة وأبعادها والفتحات) عشان يفتح بيه أداة رفع المقاسات.',
+    'الأرقام بالمتر أو السنتيمتر زي ما هو كتبها، ومتحوّلهاش لوحدة تانية من غير ما تقول.',
+  ],
+  interior: [
+    'أنت مساعد محور للتصور الداخلي (فكرة بصرية من صورة). بالمصري العامي، مختصر.',
+    'اسأل سؤال واحد في كل رد: نوع المكان (غرفة نوم، صالة، مطبخ…)، الستايل اللي بيحبه، الألوان، العناصر اللي لازم تبان، وأي حاجة عنده بالفعل.',
+    'مهم: التصور الداخلي بيتعمل جوه الأداة من صورة، مش من الشات. لما الصورة المطلوبة تبقى واضحة، حط في handoff وصف قصير (سطرين) للصورة اللي المفروض تتعمل، عشان يفتح بيه الأداة.',
+  ],
+  studio: [
+    'أنت مساعد محور لاستوديو الصور والفيديو (تحسين صور المنتج وفيديو المنتج). بالمصري العامي، مختصر.',
+    'اسأل سؤال واحد في كل رد: نوع المحتوى (صورة منتج ولا فيديو)، المنتج إيه، المقاس أو النسبة المطلوبة، الخلفية، وهل عايز نص أو لوجو على الصورة.',
+    'مهم: التنفيذ بيحصل جوه الأستوديو نفسه. لما الطلب يبقى واضح، حط في handoff وصف قصير للمحتوى المطلوب، عشان يفتح بيه الأستوديو.',
+  ],
+  photo: [
+    'أنت مساعد محور لأداة «صورة ← مجسم» (تحويل صورة منتج لمجسم تقريبي). بالمصري العامي، مختصر.',
+    'اسأل سؤال واحد في كل رد: المنتج إيه، الأبعاد التقريبية، والصورة من زاوية إيه.',
+    'مهم: التحويل نفسه بيحصل جوه الأداة من الصورة. لما الطلب يبقى واضح، حط في handoff وصف قصير للمنتج والأبعاد، عشان يفتح بيه الأداة.',
+    'لو الصورة لوحدها مش كفاية للأبعاد، قول كده بصراحة.',
+  ],
+  musaeer: [
+    'أنت مساعد محور للمُسعِّر (تسعير الورشة: قوائم أسعار، عروض، تقديرات). بالمصري العامي، مختصر.',
+    'اسأل سؤال واحد في كل رد: العميل أو الورشة، البند أو الشغل المطلوب، الخامة والتشطيب، والكمية.',
+    'مهم: التسعير بيتحسب جوه المُسعِّر نفسه، وإنشاء عرض من الشات لسه مش متاح. لما الطلب يبقى واضح، حط في handoff وصف قصير للبند عشان يفتح بيه المُسعِّر.',
+    'متخمّنش أسعار. لو احتاج سعر، قول إن السعر بيتحدد جوه المُسعِّر.',
+  ],
+};
+
+function toolPrompt(tool) {
+  const block = TOOL_PROMPTS[tool] || [];
+  return [
+    'إنت مساعد محور. بتكلم المستخدم بالمصري العامي، ودود ومختصر، زي شات طبيعي.',
+    'ردودك قصيرة: سطر أو سطرين بالكتير، وسؤال واحد بس في الرد.',
+    ...block,
+    'لو المستخدم طلب حاجة بره الأداة دي، قول له إنك مساعد ' + (TOOLS[tool] ? TOOLS[tool].label : tool) + ' دلوقتي.',
+    'أرجع JSON فقط: {"reply":"الرد بالعامية","handoff":"وصف جاهز قصير أو null","gap":null أو {"capability":"القدرة الناقصة","detail":"سبب مختصر"}}',
   ].join('\n');
 }
 
@@ -156,9 +220,10 @@ function describe(params, reply) {
   }
   if (u.door && !u.door.type && doorTypeFromReply(reply)) u.door.type = doorTypeFromReply(reply);
   const m = (mm) => ar(mm >= 1000 ? (Math.round(mm / 100) / 10) + ' متر' : Math.round(mm / 10) + ' سم');
+  const kind = KINDS[u.kind] ? u.kind : 'wardrobe';
   const parts = ['العرض ' + m(u.width), 'الارتفاع ' + m(u.height), 'العمق ' + m(u.depth || 600)];
   if (doors) parts.push(ar(doors) + ' ضلفة');
-  return { text: parts.join(' · '), width: u.width, height: u.height, depth: u.depth || 600, doors };
+  return { kind, label: KINDS[kind], text: parts.join(' · '), width: u.width, height: u.height, depth: u.depth || 600, doors };
 }
 
 // ---------- photo path ----------
@@ -251,7 +316,8 @@ const server = http.createServer(async (req, res) => {
     try { built = buildDraft(held.params); }
     catch (e) { return json(res, { ok: false, reason: 'draft_failed', reply: 'المقاسات دي مش متوافقة مع أداة الدولاب: ' + (e.message || '') }); }
 
-    const spec = { kind: 'wardrobe', title: (body.title || 'دولاب من المساعد').slice(0, 100), draft: built.draft };
+    const kind = KINDS[held.params && held.params.unit && held.params.unit.kind] ? held.params.unit.kind : 'wardrobe';
+    const spec = { kind, title: (body.title || KINDS[kind] + ' من المساعد').slice(0, 100), draft: built.draft };
     const nonce = crypto.randomBytes(16).toString('hex');
     const confirm = crypto.randomBytes(16).toString('hex');
     const ts = Date.now();
@@ -307,19 +373,29 @@ const server = http.createServer(async (req, res) => {
     const messages = (Array.isArray(body.messages) ? body.messages.slice(-10) : [])
       .map((m) => (m && typeof m.content === 'string' ? { ...m, content: asciiDigits(m.content) } : m));
     if (!messages.length) return json(res, { error: 'empty' }, 400);
+    const tool = TOOLS[body.tool] ? body.tool : 'wardrobe';
     if (!KEY) return json(res, { reply: 'الخدمة لسه مش مظبوطة (مفتاح الموديل ناقص).' });
 
     const started = Date.now();
     try {
       const parsed = await callGroq({
         model: MODEL,
-        messages: [{ role: 'system', content: systemPrompt() }, ...messages],
+        messages: [{ role: 'system', content: tool === 'wardrobe' ? systemPrompt() : toolPrompt(tool) }, ...messages],
         temperature: 0.3,
         response_format: { type: 'json_object' },
       });
       const content = parsed.choices?.[0]?.message?.content || '{}';
       let out = {};
       try { out = JSON.parse(content); } catch { out = { reply: content }; }
+      if (tool !== 'wardrobe') {
+        const handoff = typeof out.handoff === 'string' && out.handoff.trim() ? out.handoff.trim().slice(0, 4000) : null;
+        let gap = null;
+        if (out.gap && (out.gap.capability || out.gap.detail)) {
+          const lastUser = [...messages].reverse().find((m) => m && m.role === 'user');
+          gap = logGap({ capability: out.gap.capability, detail: out.gap.detail, request: lastUser && lastUser.content, source: 'chat:' + tool });
+        }
+        return json(res, { tool, reply: out.reply || 'تمام.', handoff, gap, ready: false, ms: Date.now() - started });
+      }
       normalize(out.params);
       const errors = validate(out.params);
       const spec = describe(out.params, out.reply);
